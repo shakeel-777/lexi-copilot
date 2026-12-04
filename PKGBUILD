@@ -9,17 +9,19 @@ license=('MIT')
 depends=(
     'gtk4'
     'libadwaita'
+    'libportal'
     'python'
     'python-gobject'
     'python-cairo'
     'python-pillow'
     'python-aiohttp'
     'python-qrcode'
-    'scrcpy'
     'xdotool'
     'xdg-desktop-portal'
     'libnotify'
+    'iproute2'
 )
+optdepends=('scrcpy: Android phone mirroring')
 makedepends=('git')
 provides=('lexi-copilot')
 conflicts=('lexi-copilot')
@@ -62,7 +64,7 @@ EOF
     cat > "${pkgdir}/usr/lib/systemd/user/lexi-island.service" << 'EOF'
 [Unit]
 Description=Lexi Dynamic Island (Permanent Desktop Notch)
-After=graphical-session.target
+After=graphical-session-pre.target
 PartOf=graphical-session.target
 
 [Service]
@@ -71,8 +73,6 @@ ExecStart=/usr/bin/python3 /usr/share/lexi-copilot/lexi.py --island
 Restart=on-failure
 RestartSec=3s
 Environment=PYTHONUNBUFFERED=1
-Environment=DISPLAY=:0
-Environment=GDK_BACKEND=x11,wayland
 
 [Install]
 WantedBy=graphical-session.target

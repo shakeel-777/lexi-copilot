@@ -83,68 +83,52 @@ DEFAULT_CONFIG = {
 }
 
 def load_config() -> Dict[str, Any]:
-    cfg = dict(DEFAULT_CONFIG)
-    
-    paths_to_check = []
-    
-    # 1. ~/.lexi_config.json
-    paths_to_check.append(Path(os.path.expanduser("~/.lexi_config.json")))
-    
-    # 2. %USERPROFILE%/.lexi_config.json
+    paths_to_check = [CONFIG_FILE]
     user_prof = os.environ.get("USERPROFILE")
     if user_prof:
         paths_to_check.append(Path(user_prof) / ".lexi_config.json")
-        
-    # 3. %LOCALAPPDATA%/Lexi/.lexi_config.json
+
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
         paths_to_check.append(Path(local_app_data) / "Lexi" / ".lexi_config.json")
-        
-    # 4. Script dir config.json
-    paths_to_check.append(_SCRIPT_DIR.parent / "config.json")
-    paths_to_check.append(_SCRIPT_DIR / "config.json")
 
-    # Dedup and preserve order
-    seen = set()
-    unique_paths = []
-    for p in paths_to_check:
-        resolved = p.resolve()
-        if resolved not in seen:
-            seen.add(resolved)
-            unique_paths.append(p)
+    paths_to_check.extend((_SCRIPT_DIR.parent / "config.json", _SCRIPT_DIR / "config.json"))
+    for target in dict.fromkeys(paths_to_check):
+        try:
+            with target.open(encoding="utf-8-sig") as f:
+                file_cfg = json.load(f)
+            if isinstance(file_cfg, dict):
+                return {**DEFAULT_CONFIG, **file_cfg}
+        except (OSError, ValueError):
+            continue
+    return dict(DEFAULT_CONFIG)
 
-    for target in reversed(unique_paths):
-        if target.exists():
-            try:
-                with open(target, "r", encoding="utf-8") as f:
-                    file_cfg = json.load(f)
-                    for k, v in file_cfg.items():
-                        if v: # Only update if value is truthy to prioritize valid keys
-                            cfg[k] = v
-            except Exception:
-                pass
-                
-    return cfg
-
-def save_config(cfg: Dict[str, Any]):
+def save_config(cfg: Dict[str, Any]) -> bool:
+    temp_file = None
     try:
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_FILE.parent, delete=False) as f:
+            temp_file = Path(f.name)
             json.dump(cfg, f, indent=4)
-    except Exception as e:
-        print(f"Error saving config: {e}")
+        temp_file.replace(CONFIG_FILE)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+    finally:
+        if temp_file is not None:
+            temp_file.unlink(missing_ok=True)
 
 def get_provider_info(cfg: Dict[str, Any]) -> Dict[str, Any]:
     prov = (cfg.get("provider") or "deepseek").lower().strip()
     raw_key = (cfg.get("api_key") or "").strip()
-    groq_key = (cfg.get("groq_api_key") or "").strip()
 
-    # Intelligent auto-detection: if a Groq key (gsk_...) is provided, auto-switch to Groq
-    if (raw_key.startswith("gsk_") or groq_key.startswith("gsk_")) and prov not in ("groq", "ollama"):
-        prov = "groq"
-    elif raw_key.startswith("sk-or-") and prov not in ("openrouter", "ollama"):
-        prov = "openrouter"
-    elif raw_key.startswith("sk-proj-") and prov not in ("openai", "ollama"):
-        prov = "openai"
+    # Older configs stored the selected credential in the generic field.
+    if prov == "deepseek" and not cfg.get("deepseek_api_key"):
+        if raw_key.startswith("gsk_"):
+            prov = "groq"
+        elif raw_key.startswith("sk-or-"):
+            prov = "openrouter"
+        elif raw_key.startswith("sk-proj-"):
+            prov = "openai"
 
     if prov == "groq":
         base = cfg.get("groq_api_base") or "https://api.groq.com/openai/v1"
@@ -1830,9 +1814,10 @@ class LexiSettingsDialog(QDialog):
 
     def on_prov_changed(self):
         idx = self.prov_combo.currentIndex()
+        active = get_provider_info(self.cfg)["provider"]
         if idx == 1:  # Groq
             self.base_input.setText(self.cfg.get("groq_api_base") or "https://api.groq.com/openai/v1")
-            self.key_input.setText(self.cfg.get("groq_api_key") or self.cfg.get("api_key") or "")
+            self.key_input.setText(self.cfg.get("groq_api_key") or (self.cfg.get("api_key") if active == "groq" else "") or "")
             self.model_input.setText(self.cfg.get("groq_model") or "llama-3.3-70b-versatile")
         elif idx == 2:  # Ollama
             self.base_input.setText(self.cfg.get("ollama_api_base") or "http://localhost:11434/v1")
@@ -1840,15 +1825,15 @@ class LexiSettingsDialog(QDialog):
             self.model_input.setText(self.cfg.get("ollama_model") or "llama3.2")
         elif idx == 3:  # OpenRouter
             self.base_input.setText(self.cfg.get("openrouter_api_base") or "https://openrouter.ai/api/v1")
-            self.key_input.setText(self.cfg.get("openrouter_api_key") or self.cfg.get("api_key") or "")
+            self.key_input.setText(self.cfg.get("openrouter_api_key") or (self.cfg.get("api_key") if active == "openrouter" else "") or "")
             self.model_input.setText(self.cfg.get("openrouter_model") or "deepseek/deepseek-v4.1-flash")
         elif idx == 4:  # OpenAI
             self.base_input.setText(self.cfg.get("openai_api_base") or "https://api.openai.com/v1")
-            self.key_input.setText(self.cfg.get("openai_api_key") or self.cfg.get("api_key") or "")
+            self.key_input.setText(self.cfg.get("openai_api_key") or (self.cfg.get("api_key") if active == "openai" else "") or "")
             self.model_input.setText(self.cfg.get("openai_model") or "gpt-4o-mini")
         else:  # DeepSeek
             self.base_input.setText(self.cfg.get("deepseek_api_base") or self.cfg.get("api_base") or "https://api.deepseek.com")
-            self.key_input.setText(self.cfg.get("deepseek_api_key") or self.cfg.get("api_key") or "")
+            self.key_input.setText(self.cfg.get("deepseek_api_key") or (self.cfg.get("api_key") if active == "deepseek" else "") or "")
             self.model_input.setText(self.cfg.get("deepseek_model") or self.cfg.get("model") or "deepseek-flash")
 
     def test_connection(self):
@@ -1957,7 +1942,10 @@ class LexiSettingsDialog(QDialog):
             self.cfg["deepseek_api_key"] = key
             self.cfg["deepseek_model"] = model
 
-        save_config(self.cfg)
+        if not save_config(self.cfg):
+            self.test_lbl.setStyleSheet("color: #ef4444;")
+            self.test_lbl.setText("Could not save settings. Check that your profile folder is writable.")
+            return
         self.accept()
 
 
@@ -3487,9 +3475,9 @@ class LexiDynamicIslandWin(QMainWindow):
 
     def toggle_side_panel(self):
         """Seamlessly transitions from Dynamic Island to Docked Vertical Side Panel."""
+        was_docked = self.copilot_win.isVisible() and self.copilot_win.side_panel_mode
         self.hide()
-        self.copilot_win.set_side_panel_mode(True)
-        self.copilot_win.force_foreground_focus()
+        self.copilot_win.set_side_panel_mode(not was_docked)
 
     def detach_pet(self):
         screen = QApplication.primaryScreen()
@@ -3703,6 +3691,8 @@ def main():
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    if "--check" in sys.argv:
+        return 0
     
     app_dir = Path(__file__).parent
     icon_path = app_dir / "lexi.ico"
@@ -3715,8 +3705,8 @@ def main():
 
     island = LexiDynamicIslandWin()
     island.show()
-    sys.exit(app.exec())
+    return app.exec()
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

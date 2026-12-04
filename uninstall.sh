@@ -27,7 +27,12 @@ echo -e "${RESET}${BOLD}Clean Uninstaller for Linux (GNOME / Wayland)${RESET}\n"
 INSTALL_DIR="${HOME}/.local/share/mochi-copilot"
 SERVICE_FILE="${HOME}/.config/systemd/user/lexi-island.service"
 DESKTOP_FILE="${HOME}/.local/share/applications/lexi.desktop"
-CONFIG_FILE="${HOME}/.lexi_config.json"
+CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/mochi-copilot"
+if [[ "${CONFIG_DIR}" != /* ]]; then
+    CONFIG_DIR="${HOME}/.config/mochi-copilot"
+fi
+CONFIG_FILE="${CONFIG_DIR}/config.json"
+LEGACY_CONFIG_FILE="${INSTALL_DIR}/config.json"
 BIN_FILE="${HOME}/.local/bin/lexi"
 
 # 1. Stop and Disable Systemd Background Service
@@ -74,21 +79,23 @@ for arg in "$@"; do
     fi
 done
 
-if [ -f "${CONFIG_FILE}" ]; then
-    if [ "$PURGE" = true ]; then
-        rm -f "${CONFIG_FILE}"
-        echo -e "    ${GREEN}✓${RESET} Removed configuration file (${CONFIG_FILE})"
-    else
-        echo -e "${YELLOW}==>${RESET} Found API key & settings at ${CONFIG_FILE}"
-        read -p "Do you want to delete your API keys and configuration? (y/N): " -n 1 -r || true
-        echo
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
-            rm -f "${CONFIG_FILE}"
-            echo -e "    ${GREEN}✓${RESET} Removed configuration file"
-        else
-            echo -e "    ${YELLOW}ℹ${RESET} Preserved ${CONFIG_FILE}"
-        fi
+if [ -f "${CONFIG_FILE}" ] || [ -f "${LEGACY_CONFIG_FILE}" ] || [ -f "${HOME}/.lexi_config.json" ]; then
+    if [ "$PURGE" = false ] && [ -t 0 ]; then
+        read -r -p "Delete your saved API keys and settings? (y/N): " reply || true
+        if [[ $reply =~ ^[Yy]$ ]]; then PURGE=true; fi
     fi
+    if [ "$PURGE" = true ]; then
+        rm -f -- "${CONFIG_FILE}" "${LEGACY_CONFIG_FILE}" "${HOME}/.lexi_config.json"
+    elif [ ! -e "${CONFIG_FILE}" ] && [ -f "${LEGACY_CONFIG_FILE}" ]; then
+        install -d -m 700 "${CONFIG_DIR}"
+        install -m 600 "${LEGACY_CONFIG_FILE}" "${CONFIG_FILE}"
+    fi
+fi
+if [ "$PURGE" = false ] && [ ! -e "${CONFIG_DIR}/conversation_history.json" ] && [ -f "${INSTALL_DIR}/conversation_history.json" ]; then
+    install -d -m 700 "${CONFIG_DIR}"
+    install -m 600 "${INSTALL_DIR}/conversation_history.json" "${CONFIG_DIR}/conversation_history.json"
+elif [ "$PURGE" = true ]; then
+    rm -f -- "${CONFIG_DIR}/conversation_history.json"
 fi
 
 # 5. Remove Application Source & Runtime Directory

@@ -1,6 +1,6 @@
 # ✨ Lexi Copilot
 
-> **The first native Dynamic Island AI Desktop Copilot & AirDrop built for Linux (GNOME / Wayland).**  
+> A desktop copilot for Linux and Windows with screen capture, LAN file sharing, and Android phone mirroring.
 > *Architected and created by Shakeel.*
 
 <div align="center">
@@ -25,7 +25,7 @@
 
 ### 🐧 Linux (Arch / Fedora / Ubuntu / Debian)
 
-Install and launch Lexi Copilot in a single command:
+Install Lexi with your distribution's GTK, Libadwaita, and libportal packages. Use GTK 4.10 or later for the file picker. Open **Lexi Copilot** from your application menu after setup.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/shakeel-777/lexi-copilot/master/install.sh | bash
@@ -51,7 +51,7 @@ Or using standard `curl.exe`:
 curl.exe -sSL https://raw.githubusercontent.com/shakeel-777/lexi-copilot/master/windows/install.ps1 | powershell -
 ```
 
-*Auto-detects Python, installs scrcpy phone mirror engine, sets up PySide6 runtime, prompts for your DeepSeek or Groq key, creates desktop & startup shortcuts, and launches the notch immediately.*
+Setup uses Python 3.11 or newer and installs Qt into an isolated environment. Open **Settings** after launch to choose an AI provider or configure local Ollama. Android mirroring uses optional `scrcpy`.
 
 ---
 
@@ -206,12 +206,13 @@ mochi-copilot/
 
 ## 🧪 Automated Test Suite
 
-Lexi includes an exhaustive test suite covering app termination, browser bridge validation, scrcpy mirroring, intent routing, provider resolution, Windows parity, and security regression gates:
+On Linux, install the native runtime and pytest. Run the test suite from a graphical session:
 
 ```bash
-python3 -m unittest test_lexi_core tests.test_productivity_features tests.test_lexi_copilot_upgrades tests.test_security_remediation tests.test_phone_mirror tests.test_settings_and_providers tests.test_windows_parity tests.test_windows_modules
-# 167 tests passed (0 failures)
+LEXI_TEST_DESKTOP=1 dbus-run-session -- python3 -m pytest -q --ignore=tests/test_windows_modules.py --ignore=tests/test_windows_parity.py
 ```
+
+GitHub Actions also exercises Windows setup and Qt and attaches a portable Windows build to successful CI runs.
 
 ---
 

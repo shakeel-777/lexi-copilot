@@ -24,15 +24,19 @@ Write-Host ""
 
 # 1. Terminate running Lexi processes
 Write-Host "[1/4] Stopping active Lexi processes..." -ForegroundColor Cyan
+$installDir = Join-Path $env:LOCALAPPDATA "Lexi"
+$installedEntry = [regex]::Escape((Join-Path $installDir "lexi_win_island.py"))
 try {
-    Get-CimInstance Win32_Process | Where-Object { 
-        $_.CommandLine -like "*lexi_win_island*" -or $_.CommandLine -like "*\Lexi\*"
+    Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $_.Name -in @("python.exe", "pythonw.exe") -and
+            $_.CommandLine -match ('(?:\s|"){0}(?:\s|"|$)' -f $installedEntry)
     } | ForEach-Object {
         Write-Host "      Stopping PID $($_.ProcessId) ($($_.Name))..." -ForegroundColor Gray
         Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
     }
 } catch {
-    Stop-Process -Name "pythonw" -Force -ErrorAction SilentlyContinue
+    Write-Warning "Could not check running processes. Close Lexi before continuing."
+    exit 1
 }
 Start-Sleep -Seconds 1
 Write-Host "      ✓ Active Lexi processes stopped." -ForegroundColor Green
@@ -62,7 +66,6 @@ try {
 }
 
 # 3. Remove Installation & Virtual Environment Directory
-$installDir = "$env:LOCALAPPDATA\Lexi"
 Write-Host "[3/4] Removing Lexi application directory ($installDir)..." -ForegroundColor Cyan
 if (Test-Path $installDir) {
     Remove-Item -Path $installDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -85,7 +88,7 @@ if (Test-Path $configPath) {
         } catch {
             $isInteractive = $false
         }
-        if ($isInteractive) {
+        if ($isInteractive -and -not $Quiet) {
             $choice = Read-Host "Do you want to delete your stored API keys & settings? (y/N)"
             if ($choice -match "^[Yy]") {
                 $shouldPurge = $true
@@ -95,7 +98,6 @@ if (Test-Path $configPath) {
 
     if ($shouldPurge) {
         Remove-Item -Path $configPath -Force -ErrorAction SilentlyContinue
-        Remove-Item -Path "$env:USERPROFILE\config.json" -Force -ErrorAction SilentlyContinue
         Write-Host "      ✓ Removed configuration files ($configPath)." -ForegroundColor Green
     } else {
         Write-Host "      ℹ Preserved configuration file ($configPath)." -ForegroundColor Gray

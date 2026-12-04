@@ -16,6 +16,7 @@ Covers all 7 required specifications plus security & regression checks:
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -347,17 +348,26 @@ class TestLexiChromeExtensionBridge(unittest.TestCase):
             ext_thread = threading.Thread(target=fake_extension_worker, daemon=True)
             ext_thread.start()
 
-            for _ in range(50):
-                if os.path.exists(sock_path):
-                    break
-                time.sleep(0.02)
+            try:
+                for _ in range(100):
+                    server = host._server_sock
+                    if server is not None and server.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN):
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("The native messaging socket did not start listening")
 
-            resp = lexi_browser_host.send_browser_command(
-                {"command": "youtube_play_fullscreen", "query": "Kutty Story"},
-                socket_path=sock_path,
-                timeout=5.0,
-            )
-            host._running = False
+                resp = lexi_browser_host.send_browser_command(
+                    {"command": "youtube_play_fullscreen", "query": "Kutty Story"},
+                    socket_path=sock_path,
+                    timeout=5.0,
+                )
+            finally:
+                host._running = False
+                host.stdout_stream.close()
+                ext_thread.join(timeout=2)
+                srv_thread.join(timeout=2)
+                host.stdin_stream.close()
             self.assertTrue(resp["search_verified"])
             self.assertTrue(resp["watch_verified"])
             self.assertEqual(resp["title"], "Master - Kutty Story Video")

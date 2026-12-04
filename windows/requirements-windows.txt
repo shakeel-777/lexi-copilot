@@ -1,4 +1,4 @@
-pyside6>=6.5.0
+PySide6-Essentials>=6.5.0
 aiohttp>=3.9.0
 Pillow
 requests>=2.31.0

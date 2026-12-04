@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import math
 import hashlib
+import tempfile
 from pathlib import Path
 import cairo
 import warnings
@@ -60,6 +61,7 @@ from PIL import Image, ImageDraw
 import shutil
 import converter
 import lexi_apps
+from lexi_paths import config_directory, config_to_read
 
 try:
     import lexi_drop
@@ -74,7 +76,8 @@ except Exception as _e:
 from lexi_assistant import LexiAssistant
 
 APP_DIR = os.path.dirname(os.path.realpath(__file__))
-CONFIG_FILE = os.path.join(APP_DIR, 'config.json')
+CONFIG_FILE = config_directory() / 'config.json'
+LEGACY_CONFIG_FILE = Path(APP_DIR) / 'config.json'
 STYLES_FILE = os.path.join(APP_DIR, 'styles.css')
 LOG_FILE = '/tmp/lexi.log'
 
@@ -701,24 +704,28 @@ def test_llm_connection(provider, api_base, api_key, model, timeout=7):
 
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
-    if os.path.exists(CONFIG_FILE):
+    source = config_to_read(Path(CONFIG_FILE), LEGACY_CONFIG_FILE)
+    if source.is_file():
         try:
             # Enforce 0600 (owner read/write only) on sensitive configuration file
-            curr_mode = os.stat(CONFIG_FILE).st_mode & 0o777
+            curr_mode = source.stat().st_mode & 0o777
             if curr_mode != 0o600:
-                os.chmod(CONFIG_FILE, 0o600)
+                source.chmod(0o600)
         except Exception:
             pass
         try:
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+            with source.open(encoding='utf-8-sig') as f:
                 file_cfg = json.load(f)
-                cfg.update(file_cfg)
+                if isinstance(file_cfg, dict):
+                    cfg.update(file_cfg)
         except Exception as e:
             log(f"Warning loading config: {e}")
     prompt = cfg.get("system_prompt", "")
     if 'action type="command"' not in prompt:
         prompt += "\n\n" + LEXI_TERMINAL_ACCESS
-    cfg["system_prompt"] = prompt + "\n\n" + LEXI_RESPONSE_STYLE
+    if not prompt.endswith(LEXI_RESPONSE_STYLE):
+        prompt += "\n\n" + LEXI_RESPONSE_STYLE
+    cfg["system_prompt"] = prompt
     # Allow environment variables as seamless zero-config overrides
     env_or = os.environ.get('OPENROUTER_API_KEY', '').strip()
     if env_or and not cfg.get('api_key'):
@@ -759,22 +766,21 @@ def load_config():
     return cfg
 
 def save_config(cfg):
+    target = Path(CONFIG_FILE)
+    temp_file = None
     try:
-        temp_file = f"{CONFIG_FILE}.tmp.{os.getpid()}"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-        mode = 0o600
-        fd = os.open(temp_file, flags, mode)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target.parent, delete=False) as f:
+            temp_file = Path(f.name)
             json.dump(cfg, f, indent=4)
-        os.replace(temp_file, CONFIG_FILE)
-        try:
-            os.chmod(CONFIG_FILE, 0o600)
-        except Exception:
-            pass
+        temp_file.replace(target)
         return True
     except Exception as e:
         log(f"Error saving config: {e}")
         return False
+    finally:
+        if temp_file is not None:
+            temp_file.unlink(missing_ok=True)
 
 def find_top_ledge_target(default_x, default_y=35.0):
     """
@@ -3812,11 +3818,12 @@ class AvatarManager:
         self.character_type = character_type
         if avatar_path is not None and os.path.exists(avatar_path):
             ext = os.path.splitext(avatar_path)[1]
-            dest = os.path.join(APP_DIR, f"custom_avatar{ext}")
+            dest = config_directory() / f"custom_avatar{ext}"
             try:
+                dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 if os.path.abspath(avatar_path) != os.path.abspath(dest):
                     shutil.copy2(avatar_path, dest)
-                self.custom_avatar_path = dest
+                self.custom_avatar_path = str(dest)
             except Exception:
                 self.custom_avatar_path = avatar_path
             self._load_surfaces()
@@ -11663,7 +11670,8 @@ class LexiWindow(Adw.ApplicationWindow):
 
     def _save_conversation_to_disk(self):
         try:
-            hist_file = os.path.join(APP_DIR, "conversation_history.json")
+            hist_file = config_directory() / "conversation_history.json"
+            hist_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             clean_conv = []
             for item in self.conversation[-30:]:
                 role = item.get("role", "")
@@ -11679,7 +11687,7 @@ class LexiWindow(Adw.ApplicationWindow):
 
     def _load_conversation_from_disk(self):
         try:
-            hist_file = os.path.join(APP_DIR, "conversation_history.json")
+            hist_file = config_to_read(config_directory() / "conversation_history.json", Path(APP_DIR) / "conversation_history.json")
             if os.path.exists(hist_file):
                 with open(hist_file, "r", encoding="utf-8") as f:
                     data = json.load(f)

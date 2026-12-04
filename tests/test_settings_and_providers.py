@@ -18,13 +18,30 @@ from lexi import (
     DEFAULT_CONFIG,
     PROVIDER_PRESETS,
     get_active_provider_info,
-    test_llm_connection,
+    test_llm_connection as check_llm_connection,
     load_config,
     save_config
 )
 
 
 class TestProviderIntegration(unittest.TestCase):
+
+    def test_legacy_config_is_read_and_settings_are_saved_outside_install(self):
+        import json
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            legacy = root / "config.json"
+            legacy.write_text(json.dumps({"provider": "ollama", "ollama_model": "legacy"}), encoding="utf-8")
+            config = root / "user-config" / "config.json"
+            with patch("lexi.CONFIG_FILE", config), patch("lexi.LEGACY_CONFIG_FILE", legacy):
+                settings = load_config()
+                self.assertEqual(settings["ollama_model"], "legacy")
+                settings["ollama_model"] = "updated"
+                self.assertTrue(save_config(settings))
+                self.assertEqual(load_config()["ollama_model"], "updated")
+                self.assertEqual(json.loads(legacy.read_text(encoding="utf-8"))["ollama_model"], "legacy")
 
     def test_default_config_has_all_providers(self):
         """Verifies DEFAULT_CONFIG defines provider presets for zero-friction onboarding."""
@@ -116,13 +133,13 @@ class TestProviderIntegration(unittest.TestCase):
 
     def test_connection_tester_empty_base(self):
         """Verifies test_llm_connection rejects empty base URLs safely."""
-        ok, msg, lat = test_llm_connection('custom', '', '', 'model')
+        ok, msg, lat = check_llm_connection('custom', '', '', 'model')
         self.assertFalse(ok)
         self.assertIn('Base URL is required', msg)
 
     def test_connection_tester_offline_handling(self):
         """Verifies test_llm_connection catches connection refused gracefully without crashing."""
-        ok, msg, lat = test_llm_connection('ollama', 'http://127.0.0.1:59999/v1', '', 'llama3.2', timeout=1)
+        ok, msg, lat = check_llm_connection('ollama', 'http://127.0.0.1:59999/v1', '', 'llama3.2', timeout=1)
         self.assertFalse(ok)
         self.assertTrue('Connection Refused' in msg or 'Network Error' in msg or 'Error' in msg)
 
