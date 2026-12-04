@@ -12,325 +12,205 @@ param(
     [string]$Model = "",
     [switch]$Unattended,
     [switch]$Force,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [switch]$SkipOptionalSetup
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-Write-Host ""
-Write-Host "========================================================" -ForegroundColor Cyan
-Write-Host "     [+] LEXI DYNAMIC ISLAND COPILOT FOR WINDOWS        " -ForegroundColor Green
-Write-Host "   DeepSeek-V4.1-Flash | Groq LPU | ShareMe P2P Drop    " -ForegroundColor Gray
-Write-Host "========================================================" -ForegroundColor Cyan
-Write-Host ""
+function Find-LexiPython {
+    $candidates = @("python", "py", "python3")
+    $candidates += @(Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | ForEach-Object FullName)
+    $candidates += @(Get-ChildItem "$env:ProgramFiles\Python*\python.exe" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | ForEach-Object FullName)
+    $candidates += @("C:\Python312\python.exe", "C:\Python311\python.exe")
 
-# 1. Verify or Install Python 3.10+
-Write-Host "[1/5] Checking Python installation..." -ForegroundColor Yellow
-$pyCmd = $null
-
-foreach ($candidate in @("python", "py", "python3")) {
-    try {
-        $testOut = (& $candidate --version 2>&1) | Out-String
-        if ($testOut -match "Python 3\.") {
-            $pyCmd = $candidate
-            Write-Host "      [OK] Found: $testOut".Trim() -ForegroundColor Green
-            break
-        }
-    } catch {
-        $null = $_
-    }
-}
-
-# If still null, search common Windows Python standard installation paths
-if ($null -eq $pyCmd) {
-    $searchPaths = @(
-        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe",
-        "C:\Python312\python.exe",
-        "C:\Python311\python.exe",
-        "C:\Python310\python.exe",
-        "$env:ProgramFiles\Python311\python.exe"
-    )
-    foreach ($sp in $searchPaths) {
-        if (Test-Path $sp) {
-            $pyCmd = $sp
-            Write-Host "      [OK] Found Python at $sp" -ForegroundColor Green
-            break
-        }
-    }
-}
-
-if ($null -eq $pyCmd) {
-    Write-Host "      [!] Python 3 not detected. Attempting installation..." -ForegroundColor Cyan
-    $installed = $false
-    try {
-        winget install Python.Python.3.11 --silent --accept-package-agreements --accept-source-agreements
-        $installed = $true
-    } catch {
-        $null = $_
-    }
-
-    if (-not $installed) {
-        Write-Host "      [*] Downloading official Python 3.11 installer from python.org..." -ForegroundColor Cyan
+    foreach ($candidate in $candidates) {
         try {
-            $pyInstaller = "$env:TEMP\python-3.11-installer.exe"
-            Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe" -OutFile $pyInstaller -UseBasicParsing
-            Write-Host "      [*] Running Python 3.11 silent install..." -ForegroundColor Gray
-            Start-Process -FilePath $pyInstaller -ArgumentList "/quiet InstallAllUsers=0 PrependPath=1 Include_test=0" -Wait
-            Remove-Item $pyInstaller -Force -ErrorAction SilentlyContinue
-            $installed = $true
+            $exe = & $candidate -c "import sys; assert sys.version_info >= (3, 11); print(sys.executable)" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+                return $exe
+            }
         } catch {
-            Write-Host "      [!] Automated installer failed. Please install Python 3.10+ from https://www.python.org/" -ForegroundColor Red
-            exit 1
-        }
-    }
-
-    # Refresh PATH and detect Python
-    $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
-    foreach ($candidate in @("python", "py", "python3")) {
-        try {
-            $testOut = (& $candidate --version 2>&1) | Out-String
-            if ($testOut -match "Python 3\.") { $pyCmd = $candidate; break }
-        } catch {
-            $null = $_
-        }
-    }
-    if ($null -eq $pyCmd) {
-        if (Test-Path "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe") {
-            $pyCmd = "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe"
+            continue
         }
     }
 }
 
-# 2. Setup Application Directory in %LOCALAPPDATA%\Lexi
-$installDir = "$env:LOCALAPPDATA\Lexi"
-Write-Host "[2/5] Setting up Lexi directory at $installDir..." -ForegroundColor Yellow
-if (!(Test-Path $installDir)) {
-    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-}
-
-# 3. Obtain Source Files (Local Copy or GitHub Download)
-Write-Host "[3/5] Syncing latest Lexi Windows modules..." -ForegroundColor Yellow
-$files = @("lexi_win_island.py", "lexi_win_actions.py", "lexi_win_drop.py", "requirements-windows.txt")
-$isLocal = ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "lexi_win_island.py")))
-
-if ($isLocal) {
-    Write-Host "      Using local source files from $PSScriptRoot..." -ForegroundColor Green
-    foreach ($file in $files) {
-        Copy-Item (Join-Path $PSScriptRoot $file) (Join-Path $installDir $file) -Force
+Write-Host "[1/5] Checking Python 3.11 or later..."
+$pyCmd = Find-LexiPython
+if (-not $pyCmd) {
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        winget install --id Python.Python.3.12 --exact --silent --accept-package-agreements --accept-source-agreements | Out-Host
+        if ($LASTEXITCODE -eq 0) {
+            $pyCmd = Find-LexiPython
+        }
     }
-    if (Test-Path (Join-Path $PSScriptRoot "lexi_icon.png")) {
-        Copy-Item (Join-Path $PSScriptRoot "lexi_icon.png") (Join-Path $installDir "lexi_icon.png") -Force
-    }
-    if (Test-Path (Join-Path $PSScriptRoot "lexi.ico")) {
-        Copy-Item (Join-Path $PSScriptRoot "lexi.ico") (Join-Path $installDir "lexi.ico") -Force
-    }
-} else {
-    Write-Host "      Downloading latest modules from GitHub repository..." -ForegroundColor Gray
-    $baseUrl = "https://raw.githubusercontent.com/shakeel-777/lexi-copilot/master/windows"
-    foreach ($file in $files) {
-        $dest = Join-Path $installDir $file
-        Write-Host "      Downloading $file..." -ForegroundColor Gray
-        Invoke-WebRequest -Uri "$baseUrl/$file" -OutFile $dest -UseBasicParsing
-    }
-    try {
-        $iconDest = Join-Path $installDir "lexi_icon.png"
-        Invoke-WebRequest -Uri "$baseUrl/lexi_icon.png" -OutFile $iconDest -UseBasicParsing -ErrorAction SilentlyContinue
-        $icoDest = Join-Path $installDir "lexi.ico"
-        Invoke-WebRequest -Uri "$baseUrl/lexi.ico" -OutFile $icoDest -UseBasicParsing -ErrorAction SilentlyContinue
-    } catch {
-        $null = $_
+    if (-not $pyCmd) {
+        throw "Python 3.11 or later is required. Install 64-bit Python from https://www.python.org/downloads/windows/ and run Lexi setup again."
     }
 }
 
-# 4. Setup Virtual Environment & Dependencies
-Write-Host "[4/5] Installing Python dependencies (PySide6, aiohttp, Pillow, psutil)..." -ForegroundColor Yellow
+$installDir = Join-Path $env:LOCALAPPDATA "Lexi"
 $venvDir = Join-Path $installDir ".venv"
-if (!(Test-Path $venvDir)) {
-    Write-Host "      Creating isolated virtual environment..." -ForegroundColor Gray
-    if ($pyCmd -eq "py") {
-        py -3 -m venv $venvDir
-    } else {
-        & $pyCmd -m venv $venvDir
-    }
-}
-
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 $venvPythonW = Join-Path $venvDir "Scripts\pythonw.exe"
+$stage = Join-Path $env:TEMP ("lexi-" + [Guid]::NewGuid().ToString("N"))
 
-$cacheDir = Join-Path $installDir ".cache"
-New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
-$reqFile = Join-Path $installDir "requirements-windows.txt"
-& $venvPython -m pip install --upgrade pip --cache-dir $cacheDir --quiet
-& $venvPython -m pip install -r $reqFile --cache-dir $cacheDir --quiet
+Write-Host "[2/5] Preparing Windows application files..."
+$files = @("lexi_win_island.py", "lexi_win_actions.py", "lexi_win_drop.py", "requirements-windows.txt", "lexi_icon.png", "lexi.ico")
+$isLocal = $PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "lexi_win_island.py"))
+New-Item -ItemType Directory -Path $installDir, $stage -Force | Out-Null
+try {
+    foreach ($file in $files) {
+        $dest = Join-Path $stage $file
+        if ($isLocal) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $dest
+        } else {
+            $baseUrl = "https://raw.githubusercontent.com/shakeel-777/lexi-copilot/master/windows"
+            Invoke-WebRequest -Uri "$baseUrl/$file" -OutFile $dest -UseBasicParsing
+        }
+    }
 
-# Verify core dependencies
-$checkPySide = (& $venvPython -c "import PySide6; print('OK')" 2>&1) | Out-String
-if ($checkPySide -notmatch "OK") {
-    Write-Host "      [*] Installing core packages individually..." -ForegroundColor Cyan
-    $packages = @("PySide6>=6.5.0", "aiohttp>=3.9.0", "psutil>=5.9.0", "requests>=2.31.0", "Pillow")
-    foreach ($pkg in $packages) {
-        Write-Host "      Installing $pkg..." -ForegroundColor Gray
-        try {
-            & $venvPython -m pip install $pkg --cache-dir $cacheDir --quiet
-        } catch {
-            $null = $_
+    Write-Host "[3/5] Installing and checking Lexi's Python runtime..."
+    if (!(Test-Path -LiteralPath $venvPython -PathType Leaf)) {
+        & $pyCmd -m venv $venvDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not create Lexi's virtual environment at $venvDir."
+        }
+    }
+    $reqFile = Join-Path $stage "requirements-windows.txt"
+    & $venvPython -m pip install -r $reqFile
+    if ($LASTEXITCODE -ne 0) {
+        throw "Lexi dependencies could not be installed. Check the pip error above and rerun setup."
+    }
+    if (!(Test-Path -LiteralPath $venvPythonW -PathType Leaf)) {
+        throw "The Python launcher is missing at $venvPythonW."
+    }
+
+    & $venvPython (Join-Path $stage "lexi_win_island.py") --check
+    if ($LASTEXITCODE -ne 0) {
+        throw "Lexi could not initialize Qt. Check the error above and rerun setup."
+    }
+    foreach ($file in $files) {
+        Copy-Item -LiteralPath (Join-Path $stage $file) -Destination (Join-Path $installDir $file) -Force
+    }
+} finally {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+if (-not $SkipOptionalSetup) {
+    if (!(Get-Command scrcpy -ErrorAction SilentlyContinue) -and !(Test-Path "$env:LOCALAPPDATA\Programs\scrcpy\scrcpy.exe") -and !(Test-Path "C:\scrcpy\scrcpy.exe")) {
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget install --id Genymobile.scrcpy --exact --silent --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Phone mirroring requires scrcpy. You can install it separately."
+            }
+        } else {
+            Write-Warning "Phone mirroring requires scrcpy. You can install it separately."
+        }
+    }
+
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        foreach ($rule in @(
+            @{ Name = "Lexi Beam TCP (Port 7890)"; Protocol = "TCP"; Port = 7890 },
+            @{ Name = "Lexi Beam UDP Beacon (Port 7891)"; Protocol = "UDP"; Port = 7891 }
+        )) {
+            try {
+                $existing = Get-NetFirewallRule -DisplayName $rule.Name -ErrorAction SilentlyContinue
+                if ($existing) {
+                    $existing | Set-NetFirewallRule -Profile Private -RemoteAddress LocalSubnet
+                } else {
+                    New-NetFirewallRule -DisplayName $rule.Name -Direction Inbound -LocalPort $rule.Port -Protocol $rule.Protocol -Action Allow -Profile Private -RemoteAddress LocalSubnet | Out-Null
+                }
+            } catch {
+                Write-Warning "Could not update the private-network firewall rule for $($rule.Protocol) $($rule.Port)."
+            }
         }
     }
 }
-Write-Host "      [OK] Dependencies verified." -ForegroundColor Green
 
-# 4b. Check or Install scrcpy for Android Phone Mirroring
-Write-Host "      Checking Android phone mirroring engine (scrcpy)..." -ForegroundColor Yellow
-if (!(Get-Command scrcpy -ErrorAction SilentlyContinue) -and !(Test-Path "$env:LOCALAPPDATA\Programs\scrcpy\scrcpy.exe") -and !(Test-Path "C:\scrcpy\scrcpy.exe")) {
-    Write-Host "      [!] scrcpy not detected. Installing via winget for 60 FPS phone mirroring..." -ForegroundColor Cyan
-    try {
-        winget install Genymobile.scrcpy --silent --accept-package-agreements --accept-source-agreements
-        Write-Host "      [OK] scrcpy installed successfully!" -ForegroundColor Green
-    } catch {
-        Write-Host "      (Optional) You can install scrcpy later: winget install Genymobile.scrcpy" -ForegroundColor Gray
-    }
-} else {
-    Write-Host "      [OK] Found scrcpy phone mirror engine." -ForegroundColor Green
-}
+Write-Host "[4/5] Checking AI settings..."
+$configPath = Join-Path $env:USERPROFILE ".lexi_config.json"
+$config = [ordered]@{}
+$previousConfig = @($configPath, (Join-Path $installDir ".lexi_config.json"), (Join-Path $installDir "config.json")) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 
-# 4c. Setup Windows Firewall Rules for ShareMe Beam LAN P2P
-Write-Host "      Configuring Windows Firewall rules for ShareMe Beam (Ports 7890, 7891)..." -ForegroundColor Yellow
-try {
-    New-NetFirewallRule -DisplayName "Lexi Beam TCP (Port 7890)" -Direction Inbound -LocalPort 7890 -Protocol TCP -Action Allow -ErrorAction SilentlyContinue | Out-Null
-    New-NetFirewallRule -DisplayName "Lexi Beam UDP Beacon (Port 7891)" -Direction Inbound -LocalPort 7891 -Protocol UDP -Action Allow -ErrorAction SilentlyContinue | Out-Null
-    Write-Host "      [OK] Firewall rules configured for local LAN zero-data drop." -ForegroundColor Green
-} catch {
-    $null = $_
-}
-
-# 5. Configuration & API Key Setup
-$configPath = "$env:USERPROFILE\.lexi_config.json"
-
-# Check if environment is interactive (protect against hanging on piped iex)
-$isInteractive = $true
-try {
-    if ([Console]::IsInputRedirected) { $isInteractive = $false }
-} catch {
-    $isInteractive = $false
-}
-if ($Unattended) { $isInteractive = $false }
-
-# Resolve API key from arguments or environment variables
-if ([string]::IsNullOrWhiteSpace($ApiKey)) {
-    if ($env:GROQ_API_KEY) {
+if ([string]::IsNullOrWhiteSpace($ApiKey) -and -not $previousConfig) {
+    if ($env:GROQ_API_KEY -and (-not $Provider -or $Provider -eq "groq")) {
         $ApiKey = $env:GROQ_API_KEY
-        if (!$Provider) { $Provider = "groq" }
+        $Provider = "groq"
     } elseif ($env:LEXI_API_KEY) {
         $ApiKey = $env:LEXI_API_KEY
     }
 }
 
-$prov = if ($Provider) { $Provider.ToLower().Trim() } else { "deepseek" }
-$base = "https://api.deepseek.com"
-$model = if ($Model) { $Model.Trim() } else { "deepseek-flash" }
-
-# Auto-detect provider from API key signature
-if ($ApiKey.Trim().StartsWith("gsk_")) {
-    $prov = "groq"
-    $base = "https://api.groq.com/openai/v1"
-    $model = if ($Model) { $Model.Trim() } else { "llama-3.3-70b-versatile" }
-    Write-Host "      [i] Auto-detected Groq API key: provider set to Groq ($model)" -ForegroundColor Green
-} elseif ($ApiKey.Trim().StartsWith("sk-or-")) {
-    $prov = "openrouter"
-    $base = "https://openrouter.ai/api/v1"
-    $model = if ($Model) { $Model.Trim() } else { "deepseek/deepseek-v4.1-flash" }
-} elseif ($ApiKey.Trim().StartsWith("sk-proj-")) {
-    $prov = "openai"
-    $base = "https://api.openai.com/v1"
-    $model = if ($Model) { $Model.Trim() } else { "gpt-4o-mini" }
+if (-not $previousConfig -and -not $ApiKey -and -not $Provider -and -not $Unattended -and -not [Console]::IsInputRedirected) {
+    Write-Host "Configure an AI provider in Settings after Lexi starts. You can also use Ollama locally."
 }
 
-if (Test-Path $configPath) {
-    if ($ApiKey -or $Provider -or $Force) {
-        Write-Host "      Updating existing configuration with provided parameters..." -ForegroundColor Cyan
-        try {
-            $cfgObj = Get-Content $configPath -Raw | ConvertFrom-Json
-        } catch {
-            $cfgObj = [PSCustomObject]@{}
+if ($ApiKey -or $Provider -or $Model -or $Force -or ($previousConfig -and $previousConfig -ne $configPath)) {
+    if ($previousConfig) {
+        $existingConfig = Get-Content -LiteralPath $previousConfig -Raw | ConvertFrom-Json
+        if ($existingConfig -isnot [PSCustomObject]) {
+            throw "Lexi expected a JSON object in $previousConfig. Settings were preserved."
         }
-        $cfgObj.provider = $prov
-        if ($ApiKey) { $cfgObj.api_key = $ApiKey.Trim() }
-        if ($prov -eq "groq") {
-            $cfgObj.groq_api_base = "https://api.groq.com/openai/v1"
-            $cfgObj.groq_model = $model
-            if ($ApiKey) { $cfgObj.groq_api_key = $ApiKey.Trim() }
+        foreach ($property in $existingConfig.PSObject.Properties) {
+            $config[$property.Name] = $property.Value
         }
-        $cfgObj | ConvertTo-Json -Depth 4 | Set-Content -Path $configPath -Encoding UTF8
-        $cfgObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $installDir "config.json") -Encoding UTF8
-        $cfgObj | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $installDir ".lexi_config.json") -Encoding UTF8
-        Write-Host "      [OK] Updated $configPath and $installDir\config.json successfully." -ForegroundColor Green
-    } else {
-        Write-Host "      [OK] Preserving existing configuration ($configPath)." -ForegroundColor Green
     }
-} else {
-    # No configuration exists yet
-    if ($isInteractive -and -not $ApiKey) {
-        Write-Host ""
-        Write-Host "--------------------------------------------------------" -ForegroundColor Cyan
-        Write-Host "  [*] Configure AI Provider for Lexi" -ForegroundColor Yellow
-        Write-Host "     1. DeepSeek Direct (V4.1-Flash Vision)" -ForegroundColor Gray
-        Write-Host "     2. Groq (Ultra-Fast 500+ T/s | Llama 3.3)" -ForegroundColor Gray
-        Write-Host "     3. OpenRouter (100+ Models)" -ForegroundColor Gray
-        Write-Host "--------------------------------------------------------" -ForegroundColor Cyan
+    $key = $ApiKey.Trim()
+    $prov = if ($Provider) { $Provider.Trim().ToLowerInvariant() } else { $config["provider"] }
+    if (-not $Provider -and $key) {
+        if ($key.StartsWith("gsk_")) { $prov = "groq" }
+        elseif ($key.StartsWith("sk-or-")) { $prov = "openrouter" }
+        elseif ($key.StartsWith("sk-proj-")) { $prov = "openai" }
+    }
+    if (-not $prov) { $prov = "deepseek" }
 
-        $choice = Read-Host "Choose provider [1=DeepSeek, 2=Groq, 3=OpenRouter, Enter to skip]"
-        if ($choice -eq "2") {
-            $prov = "groq"
-            $base = "https://api.groq.com/openai/v1"
-            $model = "llama-3.3-70b-versatile"
-            $ApiKey = Read-Host "Enter your Groq API Key (gsk_...)"
-        } elseif ($choice -eq "3") {
-            $prov = "openrouter"
-            $base = "https://openrouter.ai/api/v1"
-            $model = "deepseek/deepseek-v4.1-flash"
-            $ApiKey = Read-Host "Enter your OpenRouter API Key (sk-or-...)"
+    $presets = @{
+        deepseek = @("https://api.deepseek.com", "deepseek-flash")
+        groq = @("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile")
+        openrouter = @("https://openrouter.ai/api/v1", "deepseek/deepseek-v4.1-flash")
+        openai = @("https://api.openai.com/v1", "gpt-4o-mini")
+        ollama = @("http://localhost:11434/v1", "llama3.2")
+        omniroute = @("http://localhost:8000/v1", "deepseek/deepseek-chat")
+    }
+    if (-not $presets.ContainsKey($prov)) {
+        throw "Unsupported AI provider: $prov."
+    }
+
+    $baseField = "${prov}_api_base"
+    $modelField = "${prov}_model"
+    $keyField = "${prov}_api_key"
+    if ($config["provider"] -eq $prov) {
+        if (!$config[$baseField]) { $config[$baseField] = $config["api_base"] }
+        if (!$config[$modelField]) { $config[$modelField] = $config["model"] }
+        if (!$config[$keyField]) { $config[$keyField] = $config["api_key"] }
+    }
+    if ($key) { $config[$keyField] = $key }
+    if ($Model) { $config[$modelField] = $Model.Trim() }
+    if (!$config[$baseField]) { $config[$baseField] = $presets[$prov][0] }
+    if (!$config[$modelField]) { $config[$modelField] = $presets[$prov][1] }
+
+    $config["provider"] = $prov
+    $config["api_base"] = $config[$baseField]
+    $config["model"] = $config[$modelField]
+    $config["api_key"] = $config[$keyField]
+    $configTemp = "$configPath.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($configTemp, ($config | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+        if ([IO.File]::Exists($configPath)) {
+            [IO.File]::Replace($configTemp, $configPath, [NullString]::Value)
         } else {
-            $ApiKey = Read-Host "Enter your DeepSeek API Key (sk-...)"
+            [IO.File]::Move($configTemp, $configPath)
         }
-
-        # Check again if user pasted a Groq key into choice 1 or 3
-        if ($ApiKey.Trim().StartsWith("gsk_")) {
-            $prov = "groq"
-            $base = "https://api.groq.com/openai/v1"
-            $model = "llama-3.3-70b-versatile"
-            Write-Host "      [i] Auto-detected Groq key: setting provider to Groq (Llama 3.3 70B)" -ForegroundColor Green
-        }
+    } finally {
+        Remove-Item -LiteralPath $configTemp -Force -ErrorAction SilentlyContinue
     }
-
-    $groqKey = if ($prov -eq "groq") { $ApiKey.Trim() } else { "" }
-    $deepseekKey = if ($prov -eq "deepseek") { $ApiKey.Trim() } else { "" }
-    $openrouterKey = if ($prov -eq "openrouter") { $ApiKey.Trim() } else { "" }
-
-    $cfg = @{
-        provider = $prov
-        api_base = $base
-        model = $model
-        api_key = $ApiKey.Trim()
-        groq_api_base = "https://api.groq.com/openai/v1"
-        groq_api_key = $groqKey
-        groq_model = "llama-3.3-70b-versatile"
-        deepseek_api_base = "https://api.deepseek.com"
-        deepseek_api_key = $deepseekKey
-        deepseek_model = "deepseek-flash"
-        openrouter_api_base = "https://openrouter.ai/api/v1"
-        openrouter_api_key = $openrouterKey
-        openrouter_model = "deepseek/deepseek-v4.1-flash"
-        max_tokens = 4096
-        system_prompt = "You are Lexi, an intelligent autonomous desktop AI companion on Windows created by Shakeel. Keep answers concise, direct, and conversational."
-    } | ConvertTo-Json -Depth 4
-
-    Set-Content -Path $configPath -Value $cfg -Encoding UTF8
-    Set-Content -Path (Join-Path $installDir "config.json") -Value $cfg -Encoding UTF8
-    Set-Content -Path (Join-Path $installDir ".lexi_config.json") -Value $cfg -Encoding UTF8
-    Write-Host "      [OK] Configuration saved to $configPath and $installDir\config.json" -ForegroundColor Green
 }
 
 # 6. Create Desktop & Startup Shortcuts
@@ -364,22 +244,7 @@ $sc2.Save()
 
 Write-Host "      [OK] Shortcuts created on Desktop and Windows Startup." -ForegroundColor Green
 
-# 7. Launch Lexi Dynamic Island Now
-Write-Host ""
-Write-Host "========================================================" -ForegroundColor Green
-Write-Host "  [OK] INSTALLATION COMPLETE! Launching Lexi Island...     " -ForegroundColor Green
-Write-Host "========================================================" -ForegroundColor Green
-Write-Host ""
-
 if (-not $NoLaunch) {
-    $compileCheck = (& $venvPython -m py_compile (Join-Path $installDir "lexi_win_island.py") 2>&1) | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "      [!] Pre-flight check warning:`n$compileCheck" -ForegroundColor Red
-        & $venvPython (Join-Path $installDir "lexi_win_island.py")
-    } else {
-        Start-Process -FilePath $venvPythonW -ArgumentList "`"$installDir\lexi_win_island.py`"" -WorkingDirectory $installDir
-        Write-Host "Lexi is now live in your top-screen notch! Enjoy." -ForegroundColor Cyan
-    }
-} else {
-    Write-Host "Installation complete. (Skipped auto-launch due to -NoLaunch flag)" -ForegroundColor Cyan
+    Start-Process -FilePath $venvPythonW -ArgumentList ('"' + (Join-Path $installDir "lexi_win_island.py") + '"') -WorkingDirectory $installDir
 }
+Write-Host "Lexi Copilot is installed. Open it from the Desktop shortcut."

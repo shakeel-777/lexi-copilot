@@ -88,7 +88,8 @@ def auto_unlock_phone(device_id: str):
     try:
         time.sleep(0.5)  # Wait for scrcpy video stream initialization
         app_dir = Path(__file__).parent
-        cfg_file = app_dir / "config.json"
+        from lexi_paths import config_directory, config_to_read
+        cfg_file = config_to_read(config_directory() / "config.json", app_dir / "config.json")
         password = None
         if cfg_file.exists():
             with open(cfg_file, 'r', encoding='utf-8') as f:
@@ -517,6 +518,8 @@ def is_safe_share_path(filepath: str) -> tuple[bool, str]:
     preventing arbitrary local file exfiltration and traversal of sensitive credentials.
     """
     try:
+        from lexi_paths import config_directory
+
         real_p = os.path.realpath(os.path.expanduser(filepath))
         home = os.path.realpath(os.path.expanduser("~"))
 
@@ -533,7 +536,8 @@ def is_safe_share_path(filepath: str) -> tuple[bool, str]:
             os.path.join(home, ".bashrc"),
             os.path.join(home, ".profile"),
             os.path.join(home, ".local", "share", "mochi-copilot", "config.json"),
-            os.path.join(home, ".config", "mochi-copilot")
+            os.path.join(home, ".config", "mochi-copilot"),
+            os.path.realpath(config_directory())
         ]
         for sitem in sensitive_home_items:
             if real_p == sitem or real_p.startswith(sitem.rstrip("/") + "/"):

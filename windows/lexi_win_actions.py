@@ -503,7 +503,7 @@ class SystemActionEngineWindows:
         ai_cfg = {"provider": "deepseek", "model": "deepseek-flash", "has_key": False}
         if cfg_path.exists():
             try:
-                with open(cfg_path, "r", encoding="utf-8") as f:
+                with open(cfg_path, "r", encoding="utf-8-sig") as f:
                     data = json.load(f)
                     provider = data.get("provider", "deepseek")
                     model = data.get("model", "deepseek-flash")

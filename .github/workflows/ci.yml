@@ -2,73 +2,98 @@ name: Lexi Copilot CI
 
 on:
   push:
-    branches: [ master, main ]
+    branches: [master, main]
   pull_request:
-    branches: [ master, main ]
+    branches: [master, main]
+
+permissions:
+  contents: read
 
 jobs:
   test-linux:
-    name: Linux CI & Parity Tests
-    runs-on: ubuntu-latest
+    name: Linux desktop and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install dependencies
+      - uses: actions/checkout@v7
+      - name: Install the system Python and GTK runtime
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r windows/requirements-windows.txt || true
-
-      - name: Syntax compilation check
+          sudo apt-get update -qq
+          sudo apt-get install -y gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-xdp-1.0 \
+            python3-gi python3-gi-cairo python3-pil python3-aiohttp python3-qrcode \
+            python3-pytest dbus-x11 xvfb xauth nodejs iproute2
+      - name: Check Python and installer syntax
         run: |
-          python -m py_compile *.py windows/*.py tests/*.py
-
-      - name: Run Core & Parity Unit Tests
+          /usr/bin/python3 -m compileall -q *.py windows tests
+          for file in install.sh uninstall.sh check.sh PKGBUILD; do bash -n "$file"; done
+      - name: Run the Linux suite with a real GTK display
+        env:
+          LEXI_TEST_DESKTOP: "1"
+          GTK_A11Y: none
         run: |
-          python -m unittest test_lexi_core tests.test_productivity_features tests.test_lexi_copilot_upgrades tests.test_security_remediation tests.test_phone_mirror tests.test_settings_and_providers tests.test_windows_parity tests.test_windows_modules
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 -m pytest -q \
+            --ignore=tests/test_windows_modules.py --ignore=tests/test_windows_parity.py
 
   test-windows:
-    name: Windows CI & PowerShell Validation
+    name: Windows desktop, installer and executable
     runs-on: windows-latest
+    timeout-minutes: 18
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: 'windows/requirements-*.txt'
 
-      - name: Validate PowerShell Scripts Syntax
+      - name: Validate and run the Windows PowerShell installer
         shell: pwsh
         run: |
-          $files = @("windows/install.ps1", "windows/uninstall.ps1")
-          foreach ($f in $files) {
-              $errors = $null
+          foreach ($file in @("windows/install.ps1", "windows/uninstall.ps1")) {
               $tokens = $null
-              [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$errors) | Out-Null
-              if ($errors.Count -gt 0) {
-                  Write-Error "Syntax error in $f"
-                  exit 1
-              }
-              Write-Host "✓ $f syntax is valid" -ForegroundColor Green
+              $parseErrors = $null
+              [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$parseErrors) | Out-Null
+              if ($parseErrors) { throw ($parseErrors -join "`n") }
           }
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/install.ps1 `
+              -Unattended -NoLaunch -SkipOptionalSetup -Provider ollama -Model lexi-ci
+          if ($LASTEXITCODE -ne 0) { throw "Installer failed with exit code $LASTEXITCODE." }
+          $config = Get-Content "$env:USERPROFILE\.lexi_config.json" -Raw | ConvertFrom-Json
+          if ($config.provider -ne "ollama" -or $config.ollama_model -ne "lexi-ci") {
+              throw "The installer did not save the selected provider and model."
+          }
+
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/install.ps1 `
+              -Unattended -NoLaunch -SkipOptionalSetup -Model lexi-ci-updated
+          if ($LASTEXITCODE -ne 0) { throw "Installer update failed with exit code $LASTEXITCODE." }
+          $config = Get-Content "$env:USERPROFILE\.lexi_config.json" -Raw | ConvertFrom-Json
+          if ($config.provider -ne "ollama" -or $config.ollama_model -ne "lexi-ci-updated") {
+              throw "The installer update did not retain the provider and save the new model."
+          }
+
+      - name: Run Windows unit and Qt desktop tests
+        shell: pwsh
+        run: |
+          & "$env:LOCALAPPDATA\Lexi\.venv\Scripts\python.exe" -m unittest `
+            tests.test_windows_modules tests.test_windows_parity tests.test_desktop_startup.WindowsDesktopTest
+
+      - name: Build the Windows executable
+        shell: cmd
+        run: |
+          set "LEXI_PYTHON=%LOCALAPPDATA%\Lexi\.venv\Scripts\python.exe"
+          call windows\build_exe.bat
+
+      - name: Check the packaged Qt runtime
+        shell: pwsh
+        run: |
+          $exe = Start-Process -FilePath windows/dist/Lexi.exe -ArgumentList "--check" -Wait -PassThru
+          if ($exe.ExitCode -ne 0) { throw "Packaged Lexi failed with exit code $($exe.ExitCode)." }
+
+      - uses: actions/upload-artifact@v7
         with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install Windows Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r windows/requirements-windows.txt
-
-      - name: Run Windows Modules Tests
-        run: |
-          python -m unittest tests.test_windows_modules tests.test_windows_parity
+          name: Lexi-windows-x64
+          path: windows/dist/Lexi.exe
+          if-no-files-found: error

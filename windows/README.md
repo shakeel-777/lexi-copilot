@@ -1,6 +1,6 @@
 # ⚡ Lexi Dynamic Island & Phone Mirroring Copilot for Windows
 
-Native Windows companion for Lexi Copilot — **100% feature parity with Linux**. Provides the top-screen hardware-accelerated dynamic notch, Android 60 FPS phone mirroring, multimodal vision AI, vertical side panel mode, detached desktop pet mascot, and zero-data P2P ShareMe file transfers directly with your Linux laptop.
+Lexi Copilot for Windows includes the top-screen Dynamic Island, screen capture for AI chat, a docked side panel, Android phone mirroring, and LAN transfers with Lexi on Linux.
 
 ---
 
@@ -18,14 +18,9 @@ Or using standard curl:
 curl.exe -sSL https://raw.githubusercontent.com/shakeel-777/lexi-copilot/master/windows/install.ps1 | powershell -
 ```
 
-**What the installer does automatically:**
-- Auto-detects or installs Python 3.11 via Windows `winget`
-- Auto-installs **`scrcpy`** for Android Phone Mirroring via `winget install Genymobile.scrcpy`
-- Clones and sets up the isolated runtime in `%LOCALAPPDATA%\Lexi`
-- **Intelligent Provider Detection**: Enter any **Groq** (`gsk_...`), **OpenRouter** (`sk-or-...`), or **DeepSeek** key — Lexi auto-detects and configures high-speed LPU and optimal models automatically
-- Auto-configures **Windows Firewall** rules for LAN ShareMe Beam (Ports 7890 TCP / 7891 UDP)
-- Creates a Desktop shortcut and auto-start shortcut on Windows boot (`shell:startup`)
-- Launches the top-docked Dynamic Island notch immediately!
+Setup uses Python 3.11 or newer, installing it through `winget` if needed. It checks the isolated Qt runtime in `%LOCALAPPDATA%\Lexi` before creating the Desktop and sign-in shortcuts. Phone mirroring uses optional `scrcpy`. Running setup as administrator configures Beam firewall rules for the local subnet on private networks.
+
+Open **Settings** in Lexi to choose an AI provider. Upgrades reuse existing settings in `%USERPROFILE%\.lexi_config.json`.
 
 ---
 
@@ -44,7 +39,7 @@ curl.exe -sSL https://raw.githubusercontent.com/shakeel-777/lexi-copilot/master/
 
 ---
 
-## 🌟 Full Feature Parity with Linux
+## 🌟 Windows features
 
 ### 🏝️ 1. Dynamic Island Top Notch
 - **Permanent Top Notch**: Pinned seamlessly at `y = 0` (top center of Windows screen) with OLED dark-glass acrylic styling.
@@ -120,13 +115,13 @@ curl.exe -sSL https://raw.githubusercontent.com/shakeel-777/lexi-copilot/master/
 
 ## 📦 Building a Standalone `Lexi.exe`
 
-To package Lexi into a portable single-file executable that requires zero Python installation:
+With Python 3.11 or later installed on your build machine, run this from the repository root:
 
 ```cmd
-build_exe.bat
+windows\build_exe.bat
 ```
 
-The compiled binary will be placed in `dist\Lexi.exe`. You can distribute `Lexi.exe` to any Windows 10/11 machine.
+The portable build is written to `windows\dist\Lexi.exe` and includes the Python and Qt runtime. Run `windows\dist\Lexi.exe --check` to verify it can initialize Qt. GitHub Actions also attaches the x64 build to successful runs.
 
 ---
 

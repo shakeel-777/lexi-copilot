@@ -168,8 +168,6 @@ class TestWindowsParity(unittest.TestCase):
             import PySide6
         except ImportError:
             self.skipTest("PySide6 not installed in current environment")
-        import tempfile
-        import json
         from lexi_win_island import load_config
 
         # Test that load_config loads cleanly and returns a dictionary with default keys
@@ -178,6 +176,37 @@ class TestWindowsParity(unittest.TestCase):
         self.assertIn("provider", cfg)
         self.assertIn("model", cfg)
         self.assertIn("api_key", cfg)
+
+    def test_powershell_config_and_cleared_credentials(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+
+        import lexi_win_island as island
+
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            local = root / "Lexi"
+            local.mkdir()
+            previous = local / ".lexi_config.json"
+            previous.write_text(json.dumps({"api_key": "old-key", "phone_password": "old-pin"}), encoding="utf-8")
+            config = root / ".lexi_config.json"
+            config.write_text(json.dumps({"provider": "openai", "api_key": "", "phone_password": ""}), encoding="utf-8-sig")
+            with patch.object(island, "CONFIG_FILE", config), patch.dict(os.environ, {"LOCALAPPDATA": str(root), "USERPROFILE": str(root)}):
+                loaded = island.load_config()
+                self.assertEqual(loaded["provider"], "openai")
+                self.assertEqual(loaded["api_key"], "")
+                self.assertEqual(loaded["phone_password"], "")
+                config.unlink()
+                self.assertEqual(island.load_config()["api_key"], "old-key")
+
+    def test_provider_switch_keeps_other_provider_keys_inactive(self):
+        from lexi_win_island import get_provider_info
+
+        config = {"provider": "openai", "openai_api_key": "openai-key", "groq_api_key": "gsk_saved"}
+        info = get_provider_info(config)
+        self.assertEqual(info["provider"], "openai")
+        self.assertEqual(info["api_key"], "openai-key")
 
     def test_snip_overlay_escape_key(self):
         try:
